@@ -1,3 +1,56 @@
+diff --git a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
+index 816c9a9..0906e1b 100644
+--- a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
++++ b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
+@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
+ import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+ import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerSettings
++import dev.icerock.moko.resources.StringResource
+ import tachiyomi.i18n.MR
+ import tachiyomi.presentation.core.components.CheckboxItem
+ import tachiyomi.presentation.core.components.HeadingItem
+@@ -57,6 +58,10 @@ internal fun ColumnScope.ReadingModePage(viewModel: ReaderSettingsViewModel) {
+     }
+ 
+     val resolvedReadingMode by viewModel.readingMode.collectAsState()
++    if (resolvedReadingMode.type !is ReadingMode.ViewerType.Webtoon) {
++        SeriesScaleTypeItem(viewModel, ReaderPreferences.ImageScaleType)
++    }
++
+     if (resolvedReadingMode.type is ReadingMode.ViewerType.Webtoon) {
+         WebtoonViewerSettings(viewModel)
+     } else {
+@@ -238,3 +243,29 @@ internal fun TapZonesItems(
+         }
+     }
+ }
++
++/**
++ * The open manga's own scale type, with Default to follow the reader-wide one.
++ */
++@Composable
++internal fun ColumnScope.SeriesScaleTypeItem(
++    viewModel: ReaderSettingsViewModel,
++    options: List<StringResource>,
++) {
++    val selected by viewModel.mangaImageScaleType.collectAsState()
++    SettingsChipRow(MR.strings.pref_image_scale_type) {
++        FilterChip(
++            selected = selected == 0,
++            onClick = { viewModel.setMangaImageScaleType(0) },
++            label = { Text(stringResource(MR.strings.label_default)) },
++        )
++        options.forEach {
++            val value = ReaderPreferences.ImageScaleType.indexOf(it) + 1
++            FilterChip(
++                selected = selected == value,
++                onClick = { viewModel.setMangaImageScaleType(value) },
++                label = { Text(stringResource(it)) },
++            )
++        }
++    }
++}
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/App.kt b/app/src/main/java/eu/kanade/tachiyomi/App.kt
 index 2ebff0b..a614819 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/App.kt
@@ -118,6 +171,99 @@ index 8a64c18..4594f75 100644
  
  private val PROGRESS_SAVE_DELAY = 2.seconds
 +private val WIDGET_SNAPSHOT_DELAY = 500.milliseconds
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
+index 94cdf50..d47826d 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
+@@ -17,9 +17,15 @@ import tachiyomi.i18n.MR
+ @Inject
+ @SingleIn(AppScope::class)
+ class ReaderPreferences(
+-    preferenceStore: PreferenceStore,
++    private val preferenceStore: PreferenceStore,
+ ) {
+ 
++    /**
++     * Scale type for one manga, as a [ScaleType.value], or 0 to use [imageScaleType].
++     */
++    fun mangaImageScaleType(mangaId: Long): Preference<Int> =
++        preferenceStore.getInt("pref_image_scale_type_manga_$mangaId", 0)
++
+     // region General
+ 
+     val pageTransitions: Preference<Boolean> = preferenceStore.getBoolean("pref_enable_transitions_key", true)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
+index 2a9ec95..968c4bd 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
+@@ -113,9 +113,42 @@ class ReaderSettingsViewModel(
+         )
+ 
+     /**
+-     * Settings every paged viewer uses.
++     * The open manga's own scale type, or 0 when it uses the default.
+      */
+-    val paged = settings(
++    @OptIn(ExperimentalCoroutinesApi::class)
++    val mangaImageScaleType: StateFlow<Int> = mangaFlow
++        .map { it?.id }
++        .distinctUntilChanged()
++        .flatMapLatest { id -> if (id == null) flowOf(0) else preferences.mangaImageScaleType(id).changes() }
++        .stateIn(
++            viewModelScope,
++            SharingStarted.Eagerly,
++            readerViewModel.manga?.let { preferences.mangaImageScaleType(it.id).get() } ?: 0,
++        )
++
++    fun setMangaImageScaleType(value: Int) {
++        val manga = readerViewModel.manga ?: return
++        preferences.mangaImageScaleType(manga.id).set(value)
++    }
++
++    private fun PagedSettings.withMangaScaleType(value: Int): PagedSettings {
++        if (value == 0) return this
++        return copy(page = page.copy(imageScaleType = ReaderPreferences.ScaleType.fromValue(value)))
++    }
++
++    /**
++     * Settings every paged viewer uses, with the manga's own scale type applied.
++     */
++    val paged: StateFlow<PagedSettings> by lazy {
++        combine(globalPaged, mangaImageScaleType) { settings, scale -> settings.withMangaScaleType(scale) }
++            .stateIn(
++                viewModelScope,
++                SharingStarted.Eagerly,
++                globalPaged.value.withMangaScaleType(mangaImageScaleType.value),
++            )
++    }
++
++    private val globalPaged = settings(
+         preferences.imageScaleType,
+         preferences.zoomStart,
+         preferences.cropBorders,
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
+index 9a64df4..9d5a25d 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
+@@ -67,6 +67,7 @@ import tachiyomi.core.common.preference.Preference
+ import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.i18n.MR
+ import tachiyomi.presentation.core.components.BaseSliderItem
++import eu.kanade.presentation.reader.settings.SeriesScaleTypeItem
+ import tachiyomi.presentation.core.components.CheckboxItem
+ import tachiyomi.presentation.core.components.HeadingItem
+ import tachiyomi.presentation.core.components.SettingsChipRow
+@@ -106,6 +107,10 @@ internal fun WebGpuViewerSettings(viewModel: ReaderSettingsViewModel) {
+     }
+     val isSingle = isPaged && !isDual
+ 
++    if (isSingle) {
++        SeriesScaleTypeItem(viewModel, ReaderPreferences.ImageScaleTypeWebGpuViewer)
++    }
++
+     if (isPaged) {
+         SettingsChipRow(MR.strings.pref_dual_page_view) {
+             ReaderPreferences.DualPageView.entries.forEach {
 diff --git a/i18n/src/commonMain/moko-resources/base/strings.xml b/i18n/src/commonMain/moko-resources/base/strings.xml
 index 68b4af9..46ade3c 100644
 --- a/i18n/src/commonMain/moko-resources/base/strings.xml
