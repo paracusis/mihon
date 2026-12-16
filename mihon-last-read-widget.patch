@@ -11,7 +11,7 @@ index 2ebff0b..a614819 100644
          if (!LogcatLogger.isInstalled) {
              val minLogPriority = when {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
-index 8a64c18..0b1f326 100644
+index 8a64c18..fa87837 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
 @@ -73,11 +73,13 @@ import kotlinx.coroutines.launch
@@ -28,16 +28,28 @@ index 8a64c18..0b1f326 100644
  import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
  import tachiyomi.domain.chapter.interactor.UpdateChapter
  import tachiyomi.domain.chapter.model.Chapter
-@@ -206,6 +208,8 @@ class ReaderViewModel(
+@@ -94,6 +96,8 @@ import tachiyomi.domain.source.service.SourceManager
+ import tachiyomi.source.local.image.LocalCoverManager
+ import tachiyomi.source.local.isLocal
+ import kotlin.time.Clock
++import kotlin.time.Duration
++import kotlin.time.Duration.Companion.milliseconds
+ import kotlin.time.Duration.Companion.seconds
+ import kotlin.time.Instant
+ 
+@@ -206,6 +210,11 @@ class ReaderViewModel(
      private var pendingProgressChapter: ReaderChapter? = null
      private var pendingProgressSave: Job? = null
  
 +    private var widgetSnapshotJob: Job? = null
 +
++    @Volatile
++    private var pendingWidgetSnapshot: Pair<ReaderChapter, ReaderPage>? = null
++
      private var chapterToDownload: Download? = null
  
      private var unfilteredChapterList: List<Chapter>? = null
-@@ -659,6 +663,8 @@ class ReaderViewModel(
+@@ -659,6 +668,8 @@ class ReaderViewModel(
  
          if (incognitoMode || page.status is Page.State.Error) return
  
@@ -46,23 +58,37 @@ index 8a64c18..0b1f326 100644
          val read = readerChapter.chapter.read || readerChapter.pages?.lastIndex == pageIndex
          // A page change in another chapter would replace that chapter's pending save
          if (pendingProgressChapter != readerChapter) saveChapterProgress()
-@@ -677,6 +683,23 @@ class ReaderViewModel(
+@@ -677,6 +688,37 @@ class ReaderViewModel(
          }
      }
  
 +    /**
 +     * Saves a small copy of the page for the "Continue reading" widget once the reader settles on it.
-+     * Runs on the app scope so the last page is still saved when the reader closes.
++     * Runs on the app scope so it still finishes when the reader closes.
 +     */
 +    private fun saveWidgetSnapshot(readerChapter: ReaderChapter, page: ReaderPage) {
++        pendingWidgetSnapshot = readerChapter to page
++        launchWidgetSnapshot(WIDGET_SNAPSHOT_DELAY)
++    }
++
++    /**
++     * Saves the pending widget snapshot right away, before the reader closes the chapter's pages.
++     */
++    private fun flushWidgetSnapshot() {
++        if (pendingWidgetSnapshot != null) launchWidgetSnapshot(Duration.ZERO)
++    }
++
++    private fun launchWidgetSnapshot(wait: Duration) {
++        val (readerChapter, page) = pendingWidgetSnapshot ?: return
 +        widgetSnapshotJob?.cancel()
 +        widgetSnapshotJob = appScope.launch(Dispatchers.IO) {
-+            delay(PROGRESS_SAVE_DELAY)
++            delay(wait)
 +            val status = withTimeoutOrNull(30.seconds) {
 +                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
 +            }
 +            if (status != Page.State.Ready) return@launch
 +            val stream = page.stream ?: return@launch
++            if (pendingWidgetSnapshot?.second === page) pendingWidgetSnapshot = null
 +            LastPageSnapshot.save(context, readerChapter.chapter.id, page.index, stream)
 +        }
 +    }
@@ -70,6 +96,19 @@ index 8a64c18..0b1f326 100644
      /**
       * Writes the progress of the chapter whose page change hasn't been saved yet.
       */
+@@ -737,6 +779,7 @@ class ReaderViewModel(
+      * Saves the chapter last read history on the app scope, so it's written even when the reader is closing.
+      */
+     fun saveHistory() {
++        flushWidgetSnapshot()
+         // Immediate so the read time is taken when the reader pauses
+         appScope.launch(Dispatchers.Main.immediate) { updateHistory() }
+     }
+@@ -1131,3 +1174,4 @@ class ReaderViewModel(
+ }
+ 
+ private val PROGRESS_SAVE_DELAY = 2.seconds
++private val WIDGET_SNAPSHOT_DELAY = 500.milliseconds
 diff --git a/i18n/src/commonMain/moko-resources/base/strings.xml b/i18n/src/commonMain/moko-resources/base/strings.xml
 index 68b4af9..46ade3c 100644
 --- a/i18n/src/commonMain/moko-resources/base/strings.xml
@@ -124,10 +163,10 @@ index 0000000..ce357d8
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 new file mode 100644
-index 0000000..47c869a
+index 0000000..045917f
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,91 @@
 +package tachiyomi.presentation.widget
 +
 +import android.content.Context
@@ -138,6 +177,8 @@ index 0000000..47c869a
 +import kotlinx.coroutines.flow.StateFlow
 +import kotlinx.coroutines.flow.asStateFlow
 +import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
 +import logcat.LogPriority
 +import tachiyomi.core.common.util.system.logcat
 +import java.io.File
@@ -154,6 +195,8 @@ index 0000000..47c869a
 +    // Long webtoon strips are cut to the top of the image
 +    private const val MAX_HEIGHT = 900
 +
++    private val lock = Mutex()
++
 +    private val _version = MutableStateFlow(0L)
 +
 +    /** Changes every time a new snapshot is saved, so a running widget reloads the image. */
@@ -164,11 +207,11 @@ index 0000000..47c869a
 +    /**
 +     * Saves a downscaled copy of the page and refreshes the widget. Call off the main thread.
 +     */
-+    suspend fun save(context: Context, chapterId: Long, pageIndex: Int, stream: () -> InputStream) {
++    suspend fun save(context: Context, chapterId: Long, pageIndex: Int, stream: () -> InputStream) = lock.withLock {
 +        try {
 +            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 +            stream().use { BitmapFactory.decodeStream(it, null, bounds) }
-+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
++            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withLock
 +
 +            var sample = 1
 +            while (bounds.outWidth / (sample * 2) >= TARGET_WIDTH) sample *= 2
@@ -176,7 +219,7 @@ index 0000000..47c869a
 +                inSampleSize = sample
 +                inPreferredConfig = Bitmap.Config.RGB_565
 +            }
-+            val decoded = stream().use { BitmapFactory.decodeStream(it, null, options) } ?: return
++            val decoded = stream().use { BitmapFactory.decodeStream(it, null, options) } ?: return@withLock
 +
 +            val scale = TARGET_WIDTH.toFloat() / decoded.width
 +            val scaled = if (decoded.width > TARGET_WIDTH) {
