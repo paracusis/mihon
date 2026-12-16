@@ -2,6 +2,10 @@ name: Build widget APK
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - mihon-last-read-widget.patch
+      - .github/workflows/build-widget.yml
 
 jobs:
   build:
@@ -33,3 +37,6 @@ jobs:
         with:
           name: mihon-widget-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Check
+        run: ./gradlew check --continue
