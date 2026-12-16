@@ -1,0 +1,552 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/App.kt b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+index 2ebff0b..a614819 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/App.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+@@ -190,6 +190,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
+ 
+         // Updates widget update
+         widgetManager.init(scope)
++        widgetManager.initLastRead(scope)
+ 
+         if (!LogcatLogger.isInstalled) {
+             val minLogPriority = when {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
+index 8a64c18..0b1f326 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
+@@ -73,11 +73,13 @@ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.withLock
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
+ import logcat.LogPriority
+ import mihon.core.metro.AppCoroutineScope
+ import mihon.data.cache.ChapterCache
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.core.common.util.system.logcat
++import tachiyomi.presentation.widget.LastPageSnapshot
+ import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+ import tachiyomi.domain.chapter.interactor.UpdateChapter
+ import tachiyomi.domain.chapter.model.Chapter
+@@ -206,6 +208,8 @@ class ReaderViewModel(
+     private var pendingProgressChapter: ReaderChapter? = null
+     private var pendingProgressSave: Job? = null
+ 
++    private var widgetSnapshotJob: Job? = null
++
+     private var chapterToDownload: Download? = null
+ 
+     private var unfilteredChapterList: List<Chapter>? = null
+@@ -659,6 +663,8 @@ class ReaderViewModel(
+ 
+         if (incognitoMode || page.status is Page.State.Error) return
+ 
++        saveWidgetSnapshot(readerChapter, page)
++
+         val read = readerChapter.chapter.read || readerChapter.pages?.lastIndex == pageIndex
+         // A page change in another chapter would replace that chapter's pending save
+         if (pendingProgressChapter != readerChapter) saveChapterProgress()
+@@ -677,6 +683,23 @@ class ReaderViewModel(
+         }
+     }
+ 
++    /**
++     * Saves a small copy of the page for the "Continue reading" widget once the reader settles on it.
++     * Runs on the app scope so the last page is still saved when the reader closes.
++     */
++    private fun saveWidgetSnapshot(readerChapter: ReaderChapter, page: ReaderPage) {
++        widgetSnapshotJob?.cancel()
++        widgetSnapshotJob = appScope.launch(Dispatchers.IO) {
++            delay(PROGRESS_SAVE_DELAY)
++            val status = withTimeoutOrNull(30.seconds) {
++                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
++            }
++            if (status != Page.State.Ready) return@launch
++            val stream = page.stream ?: return@launch
++            LastPageSnapshot.save(context, readerChapter.chapter.id, page.index, stream)
++        }
++    }
++
+     /**
+      * Writes the progress of the chapter whose page change hasn't been saved yet.
+      */
+diff --git a/i18n/src/commonMain/moko-resources/base/strings.xml b/i18n/src/commonMain/moko-resources/base/strings.xml
+index 68b4af9..46ade3c 100644
+--- a/i18n/src/commonMain/moko-resources/base/strings.xml
++++ b/i18n/src/commonMain/moko-resources/base/strings.xml
+@@ -1044,6 +1044,7 @@
+     <string name="spen_next_page">Next page</string>
+ 
+     <!-- App widget -->
++    <string name="appwidget_last_read_description">Shows the page you stopped on in your last read chapter</string>
+     <string name="appwidget_updates_description">See your recently updated library entries</string>
+     <string name="appwidget_unavailable_locked">Widget not available when app lock is enabled</string>
+     <string name="remove_manga">You are about to remove \"%s\" from your library</string>
+diff --git a/presentation-widget/src/main/AndroidManifest.xml b/presentation-widget/src/main/AndroidManifest.xml
+index 4066f59..40c6e67 100644
+--- a/presentation-widget/src/main/AndroidManifest.xml
++++ b/presentation-widget/src/main/AndroidManifest.xml
+@@ -35,5 +35,19 @@
+                 android:value="true" />
+         </receiver>
+ 
++        <receiver
++            android:name="tachiyomi.presentation.widget.LastReadGlanceReceiver"
++            android:enabled="@bool/glance_appwidget_available"
++            android:exported="false"
++            android:label="Continue reading">
++            <intent-filter>
++                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
++            </intent-filter>
++
++            <meta-data
++                android:name="android.appwidget.provider"
++                android:resource="@xml/last_read_widget_info" />
++        </receiver>
++
+     </application>
+ </manifest>
+diff --git a/presentation-widget/src/main/java/mihon/presentation/widget/di/PresentationLastReadWidgetGraph.kt b/presentation-widget/src/main/java/mihon/presentation/widget/di/PresentationLastReadWidgetGraph.kt
+new file mode 100644
+index 0000000..ce357d8
+--- /dev/null
++++ b/presentation-widget/src/main/java/mihon/presentation/widget/di/PresentationLastReadWidgetGraph.kt
+@@ -0,0 +1,10 @@
++package mihon.presentation.widget.di
++
++import dev.zacsweers.metro.AppScope
++import dev.zacsweers.metro.ContributesTo
++import tachiyomi.presentation.widget.LastReadGlanceWidget
++
++@ContributesTo(AppScope::class)
++interface PresentationLastReadWidgetGraph {
++    fun inject(widget: LastReadGlanceWidget)
++}
+diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
+new file mode 100644
+index 0000000..47c869a
+--- /dev/null
++++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
+@@ -0,0 +1,87 @@
++package tachiyomi.presentation.widget
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import androidx.glance.appwidget.updateAll
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import logcat.LogPriority
++import tachiyomi.core.common.util.system.logcat
++import java.io.File
++import java.io.InputStream
++
++/**
++ * A small copy of the page last shown in the reader, for the "Continue reading" widget.
++ * Stored as `<chapterId>_<pageIndex>.jpg`, so the widget only shows it for the matching chapter.
++ */
++object LastPageSnapshot {
++
++    private const val TARGET_WIDTH = 540
++
++    // Long webtoon strips are cut to the top of the image
++    private const val MAX_HEIGHT = 900
++
++    private val _version = MutableStateFlow(0L)
++
++    /** Changes every time a new snapshot is saved, so a running widget reloads the image. */
++    val version: StateFlow<Long> = _version.asStateFlow()
++
++    private fun dir(context: Context) = File(context.filesDir, "widget_last_page").apply { mkdirs() }
++
++    /**
++     * Saves a downscaled copy of the page and refreshes the widget. Call off the main thread.
++     */
++    suspend fun save(context: Context, chapterId: Long, pageIndex: Int, stream: () -> InputStream) {
++        try {
++            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++            stream().use { BitmapFactory.decodeStream(it, null, bounds) }
++            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
++
++            var sample = 1
++            while (bounds.outWidth / (sample * 2) >= TARGET_WIDTH) sample *= 2
++            val options = BitmapFactory.Options().apply {
++                inSampleSize = sample
++                inPreferredConfig = Bitmap.Config.RGB_565
++            }
++            val decoded = stream().use { BitmapFactory.decodeStream(it, null, options) } ?: return
++
++            val scale = TARGET_WIDTH.toFloat() / decoded.width
++            val scaled = if (decoded.width > TARGET_WIDTH) {
++                Bitmap.createScaledBitmap(decoded, TARGET_WIDTH, (decoded.height * scale).toInt().coerceAtLeast(1), true)
++            } else {
++                decoded
++            }
++            val cropped = if (scaled.height > MAX_HEIGHT) {
++                Bitmap.createBitmap(scaled, 0, 0, scaled.width, MAX_HEIGHT)
++            } else {
++                scaled
++            }
++
++            val dir = dir(context)
++            val tmp = File(dir, "tmp.jpg")
++            tmp.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 85, it) }
++            dir.listFiles()?.filter { it.name != tmp.name }?.forEach { it.delete() }
++            tmp.renameTo(File(dir, "${chapterId}_$pageIndex.jpg"))
++
++            _version.update { it + 1 }
++            LastReadGlanceWidget().updateAll(context)
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR, e) { "Failed to save widget page snapshot" }
++        }
++    }
++
++    /**
++     * The saved page for [chapterId], preferring [pageIndex]. Null if there isn't one.
++     */
++    fun load(context: Context, chapterId: Long, pageIndex: Int): Bitmap? {
++        val dir = dir(context)
++        val file = File(dir, "${chapterId}_$pageIndex.jpg").takeIf { it.exists() }
++            ?: dir.listFiles()?.firstOrNull { it.name.startsWith("${chapterId}_") }
++            ?: return null
++        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
++        return BitmapFactory.decodeFile(file.path, options)
++    }
++}
+diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceReceiver.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceReceiver.kt
+new file mode 100644
+index 0000000..68c3b63
+--- /dev/null
++++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceReceiver.kt
+@@ -0,0 +1,21 @@
++package tachiyomi.presentation.widget
++
++import android.content.Context
++import androidx.glance.appwidget.GlanceAppWidget
++import androidx.glance.appwidget.GlanceAppWidgetReceiver
++
++class LastReadGlanceReceiver : GlanceAppWidgetReceiver() {
++
++    override val glanceAppWidget: GlanceAppWidget
++        get() = LastReadGlanceWidget()
++
++    override fun onEnabled(context: Context) {
++        super.onEnabled(context)
++        WidgetManager.onWidgetEnabled(glanceAppWidget)
++    }
++
++    override fun onDisabled(context: Context) {
++        super.onDisabled(context)
++        WidgetManager.onWidgetDisabled(glanceAppWidget)
++    }
++}
+diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt
+new file mode 100644
+index 0000000..b0fc75f
+--- /dev/null
++++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt
+@@ -0,0 +1,224 @@
++package tachiyomi.presentation.widget
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.content.Intent
++import android.graphics.Bitmap
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.remember
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.core.graphics.drawable.toBitmap
++import androidx.glance.GlanceId
++import androidx.glance.GlanceModifier
++import androidx.glance.Image
++import androidx.glance.ImageProvider
++import androidx.glance.LocalContext
++import androidx.glance.action.clickable
++import androidx.glance.appwidget.GlanceAppWidget
++import androidx.glance.appwidget.SizeMode
++import androidx.glance.appwidget.action.actionStartActivity
++import androidx.glance.appwidget.appWidgetBackground
++import androidx.glance.appwidget.cornerRadius
++import androidx.glance.appwidget.provideContent
++import androidx.glance.background
++import androidx.glance.layout.Alignment
++import androidx.glance.layout.Box
++import androidx.glance.layout.Column
++import androidx.glance.layout.ContentScale
++import androidx.glance.layout.Row
++import androidx.glance.layout.Spacer
++import androidx.glance.layout.fillMaxHeight
++import androidx.glance.layout.fillMaxSize
++import androidx.glance.layout.padding
++import androidx.glance.layout.width
++import androidx.glance.text.FontWeight
++import androidx.glance.text.Text
++import androidx.glance.text.TextStyle
++import androidx.glance.unit.ColorProvider
++import coil3.annotation.ExperimentalCoilApi
++import coil3.asDrawable
++import coil3.imageLoader
++import coil3.request.CachePolicy
++import coil3.request.ImageRequest
++import coil3.size.Precision
++import coil3.size.Scale
++import dev.zacsweers.metro.HasMemberInjections
++import dev.zacsweers.metro.Inject
++import eu.kanade.tachiyomi.core.security.SecurityPreferences
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.combine
++import kotlinx.coroutines.flow.flowOn
++import kotlinx.coroutines.flow.map
++import mihon.core.metro.metroGraph
++import mihon.presentation.widget.di.PresentationLastReadWidgetGraph
++import tachiyomi.domain.chapter.interactor.GetChapter
++import tachiyomi.domain.history.interactor.GetHistory
++import tachiyomi.domain.manga.model.MangaCover
++import tachiyomi.presentation.widget.components.CoverHeight
++import tachiyomi.presentation.widget.components.CoverWidth
++import tachiyomi.presentation.widget.components.LockedWidget
++import tachiyomi.presentation.widget.components.UpdatesMangaCover
++import tachiyomi.presentation.widget.util.appWidgetInnerRadius
++
++data class LastReadData(
++    val mangaId: Long,
++    val chapterId: Long,
++    val title: String,
++    val chapterNumber: Double,
++    val page: Int,
++    val cover: Bitmap?,
++    val pageImage: Bitmap?,
++)
++
++/**
++ * Shows the most recently read entry from history, with the page you stopped on.
++ * Tapping opens the reader, which resumes at the chapter's saved page.
++ */
++@HasMemberInjections
++class LastReadGlanceWidget : GlanceAppWidget() {
++
++    @Inject private lateinit var getHistory: GetHistory
++
++    @Inject private lateinit var getChapter: GetChapter
++
++    @Inject private lateinit var securityPreferences: SecurityPreferences
++
++    override val sizeMode = SizeMode.Exact
++
++    @OptIn(ExperimentalCoilApi::class)
++    internal fun flow(context: Context): Flow<LastReadData?> {
++        return combine(getHistory.subscribe(""), LastPageSnapshot.version) { list, _ -> list }
++            .map { list ->
++                val last = list.firstOrNull() ?: return@map null
++                val chapter = getChapter.await(last.chapterId)
++                val pageIndex = chapter?.lastPageRead ?: 0
++                val pageImage = LastPageSnapshot.load(context, last.chapterId, pageIndex)
++                val request = ImageRequest.Builder(context)
++                    .data(
++                        MangaCover(
++                            mangaId = last.mangaId,
++                            sourceId = last.coverData.sourceId,
++                            isMangaFavorite = last.coverData.isMangaFavorite,
++                            url = last.coverData.url,
++                            lastModified = last.coverData.lastModified,
++                        ),
++                    )
++                    .memoryCachePolicy(CachePolicy.DISABLED)
++                    .precision(Precision.EXACT)
++                    .size(CoverWidth.value.toInt() * 3, CoverHeight.value.toInt() * 3)
++                    .scale(Scale.FILL)
++                    .build()
++                val bitmap = context.imageLoader.execute(request)
++                    .image?.asDrawable(context.resources)?.toBitmap()
++                LastReadData(
++                    mangaId = last.mangaId,
++                    chapterId = last.chapterId,
++                    title = last.title,
++                    chapterNumber = last.chapterNumber,
++                    // lastPageRead is zero-based
++                    page = pageIndex + 1,
++                    cover = bitmap,
++                    pageImage = pageImage,
++                )
++            }
++            .flowOn(Dispatchers.Default)
++    }
++
++    @SuppressLint("RestrictedApi")
++    override suspend fun provideGlance(context: Context, id: GlanceId) {
++        context.metroGraph<PresentationLastReadWidgetGraph>().inject(this)
++        val locked = securityPreferences.useAuthenticator.get()
++        val foreground = ColorProvider(R.color.appwidget_on_secondary_container)
++        val containerModifier = GlanceModifier
++            .fillMaxSize()
++            .background(ImageProvider(R.drawable.appwidget_background))
++            .appWidgetBackground()
++
++        provideContent {
++            if (locked) {
++                LockedWidget(foreground = foreground, modifier = containerModifier)
++                return@provideContent
++            }
++            val data by remember { flow(context) }.collectAsState(initial = null)
++            val ctx = LocalContext.current
++            val current = data
++            // Transparent around the page image, so the letterbox edges show the wallpaper
++            val boxModifier = if (current?.pageImage != null) {
++                GlanceModifier.fillMaxSize().appWidgetBackground()
++            } else {
++                containerModifier.padding(8.dp)
++            }
++            Box(
++                modifier = boxModifier,
++                contentAlignment = Alignment.Center,
++            ) {
++                if (current == null) {
++                    Text(text = "No reading history", style = TextStyle(color = foreground))
++                } else {
++                    val intent = Intent(
++                        ctx,
++                        Class.forName("eu.kanade.tachiyomi.ui.reader.ReaderActivity"),
++                    ).apply {
++                        putExtra("manga", current.mangaId)
++                        putExtra("chapter", current.chapterId)
++                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
++                        // https://issuetracker.google.com/issues/238793260
++                        addCategory(current.chapterId.toString())
++                    }
++                    val ch = current.chapterNumber.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
++                    val pageImage = current.pageImage
++                    if (pageImage != null) {
++                        Box(
++                            modifier = GlanceModifier.fillMaxSize().clickable(actionStartActivity(intent)),
++                            contentAlignment = Alignment.BottomCenter,
++                        ) {
++                            Image(
++                                provider = ImageProvider(pageImage),
++                                contentDescription = current.title,
++                                modifier = GlanceModifier.fillMaxSize().appWidgetInnerRadius(),
++                                contentScale = ContentScale.Fit,
++                            )
++                            Text(
++                                text = "${current.title} · Page ${current.page}",
++                                maxLines = 1,
++                                style = TextStyle(color = ColorProvider(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold),
++                                modifier = GlanceModifier
++                                    .background(Color(0xAA000000))
++                                    .cornerRadius(8.dp)
++                                    .padding(horizontal = 8.dp, vertical = 2.dp),
++                            )
++                        }
++                    } else {
++                        Row(
++                            modifier = GlanceModifier.fillMaxSize().clickable(actionStartActivity(intent)),
++                            verticalAlignment = Alignment.CenterVertically,
++                        ) {
++                            UpdatesMangaCover(cover = current.cover)
++                            Spacer(GlanceModifier.width(12.dp))
++                            Column(modifier = GlanceModifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
++                                Text(
++                                    text = current.title,
++                                    maxLines = 2,
++                                    style = TextStyle(color = foreground, fontSize = 14.sp, fontWeight = FontWeight.Bold),
++                                )
++                                Text(
++                                    text = "Chapter $ch",
++                                    style = TextStyle(color = foreground, fontSize = 12.sp),
++                                )
++                                Text(
++                                    text = "Page ${current.page}",
++                                    style = TextStyle(color = foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold),
++                                )
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/WidgetManager.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/WidgetManager.kt
+index 8b8ccd4..40a8b25 100644
+--- a/presentation-widget/src/main/java/tachiyomi/presentation/widget/WidgetManager.kt
++++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/WidgetManager.kt
+@@ -22,12 +22,16 @@ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+ import logcat.LogPriority
+ import tachiyomi.core.common.util.system.logcat
++import tachiyomi.domain.chapter.interactor.GetChapter
++import tachiyomi.domain.history.interactor.GetHistory
+ import tachiyomi.domain.updates.interactor.GetUpdates
+ 
+ @Inject
+ class WidgetManager(
+     private val getUpdates: GetUpdates,
+     private val securityPreferences: SecurityPreferences,
++    private val getHistory: GetHistory,
++    private val getChapter: GetChapter,
+ ) {
+ 
+     @OptIn(ExperimentalCoroutinesApi::class)
+@@ -72,9 +76,37 @@ class WidgetManager(
+             .launchIn(scope)
+     }
+ 
++    /**
++     * Refreshes the last-read widget when the latest history entry or its page changes.
++     */
++    @OptIn(ExperimentalCoroutinesApi::class)
++    context(context: Context)
++    fun initLastRead(scope: CoroutineScope) {
++        placedWidgets
++            .map { LastReadGlanceWidget::class.java in it }
++            .distinctUntilChanged()
++            .flatMapLatest { placed ->
++                if (!placed) return@flatMapLatest emptyFlow()
++                getHistory.subscribe("").map { list ->
++                    val last = list.firstOrNull()
++                    Triple(last?.mangaId, last?.chapterId, last?.let { getChapter.await(it.chapterId)?.lastPageRead })
++                }
++            }
++            .distinctUntilChanged()
++            .onEach {
++                try {
++                    LastReadGlanceWidget().updateAll(context)
++                } catch (e: Exception) {
++                    this.logcat(LogPriority.ERROR, e) { "Failed to update last read widget" }
++                }
++            }
++            .flowOn(Dispatchers.Default)
++            .launchIn(scope)
++    }
++
+     companion object {
+         private val widgets: List<GlanceAppWidget>
+-            get() = listOf(UpdatesGridGlanceWidget(), UpdatesGridCoverScreenGlanceWidget())
++            get() = listOf(UpdatesGridGlanceWidget(), UpdatesGridCoverScreenGlanceWidget(), LastReadGlanceWidget())
+ 
+         private val placedWidgets = MutableStateFlow(emptySet<Class<out GlanceAppWidget>>())
+ 
+diff --git a/presentation-widget/src/main/res/xml/last_read_widget_info.xml b/presentation-widget/src/main/res/xml/last_read_widget_info.xml
+new file mode 100644
+index 0000000..e9d97e2
+--- /dev/null
++++ b/presentation-widget/src/main/res/xml/last_read_widget_info.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="@string/appwidget_last_read_description"
++    android:initialLayout="@layout/appwidget_loading"
++    android:minWidth="110dp"
++    android:minHeight="180dp"
++    android:minResizeWidth="110dp"
++    android:minResizeHeight="110dp"
++    android:targetCellWidth="2"
++    android:targetCellHeight="3"
++    android:resizeMode="horizontal|vertical"
++    android:widgetCategory="home_screen" />
