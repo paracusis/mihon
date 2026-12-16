@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
-index 816c9a9..0906e1b 100644
+index 816c9a9..f1b26ad 100644
 --- a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 +++ b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 @@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -30,7 +30,7 @@ index 816c9a9..0906e1b 100644
 + * The open manga's own scale type, with Default to follow the reader-wide one.
 + */
 +@Composable
-+internal fun ColumnScope.SeriesScaleTypeItem(
++internal fun SeriesScaleTypeItem(
 +    viewModel: ReaderSettingsViewModel,
 +    options: List<StringResource>,
 +) {
