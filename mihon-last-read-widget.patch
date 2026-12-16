@@ -1,19 +1,20 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index ec82a1d..c00e2a5 100644
+index ec82a1d..f209063 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -12,6 +12,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+@@ -12,6 +12,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
  
  ## [Unreleased]
  ### Added
 +- Add a "Continue reading" home screen widget that shows the page you stopped on and opens the reader there
 +- Add a per-series scale type setting in the reader
++- Remember the scale type separately for the folded and unfolded screens of foldable phones
 +- Add a setting to make double-tap zoom just enough to fill the screen, on by default
  - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
    - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
    - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))
 diff --git a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
-index 816c9a9..5824d2e 100644
+index 816c9a9..bf0ee90 100644
 --- a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 +++ b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 @@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
@@ -35,7 +36,25 @@ index 816c9a9..5824d2e 100644
      if (resolvedReadingMode.type is ReadingMode.ViewerType.Webtoon) {
          WebtoonViewerSettings(viewModel)
      } else {
-@@ -109,6 +114,11 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel)
+@@ -77,16 +82,7 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel)
+         onSelectInvertMode = viewModel.preferences.pagerNavInverted::set,
+     )
+ 
+-    val imageScaleType by viewModel.preferences.imageScaleType.collectAsState()
+-    SettingsChipRow(MR.strings.pref_image_scale_type) {
+-        ReaderPreferences.ImageScaleType.forEachIndexed { index, it ->
+-            FilterChip(
+-                selected = imageScaleType == index + 1,
+-                onClick = { viewModel.preferences.imageScaleType.set(index + 1) },
+-                label = { Text(stringResource(it)) },
+-            )
+-        }
+-    }
++    DefaultScaleTypeItem(viewModel, ReaderPreferences.ImageScaleType)
+ 
+     val zoomStart by viewModel.preferences.zoomStart.collectAsState()
+     SettingsChipRow(MR.strings.pref_zoom_start) {
+@@ -109,6 +105,11 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel)
          pref = viewModel.preferences.landscapeZoom,
      )
  
@@ -47,31 +66,86 @@ index 816c9a9..5824d2e 100644
      CheckboxItem(
          label = stringResource(MR.strings.pref_navigate_pan),
          pref = viewModel.preferences.navigateToPan,
-@@ -238,3 +248,29 @@ internal fun TapZonesItems(
+@@ -238,3 +239,84 @@ internal fun TapZonesItems(
          }
      }
  }
 +
 +/**
-+ * The open manga's own scale type, with Default to follow the reader-wide one.
++ * The open manga's own scale type on this screen, with Default to follow the default one.
 + */
 +@Composable
 +internal fun SeriesScaleTypeItem(
 +    viewModel: ReaderSettingsViewModel,
 +    options: List<StringResource>,
 +) {
-+    val selected by viewModel.mangaImageScaleType.collectAsState()
-+    SettingsChipRow(MR.strings.pref_image_scale_type) {
-+        FilterChip(
-+            selected = selected == 0,
-+            onClick = { viewModel.setMangaImageScaleType(0) },
-+            label = { Text(stringResource(MR.strings.label_default)) },
++    val unfolded by viewModel.isUnfoldedScreen.collectAsState()
++    val choices by viewModel.scaleTypeChoices.collectAsState()
++    val selected = if (unfolded) choices.mangaUnfolded else choices.manga
++    val label = if (unfolded) MR.strings.pref_image_scale_type_unfolded else MR.strings.pref_image_scale_type_folded
++    ScaleTypeChipRow(
++        label = label,
++        selected = selected,
++        unsetLabel = MR.strings.label_default,
++        options = options,
++        onSelect = viewModel::setMangaImageScaleType,
++    )
++}
++
++/**
++ * The default scale type on this screen. The unfolded one can follow the folded one.
++ */
++@Composable
++internal fun DefaultScaleTypeItem(
++    viewModel: ReaderSettingsViewModel,
++    options: List<StringResource>,
++) {
++    val unfolded by viewModel.isUnfoldedScreen.collectAsState()
++    if (unfolded) {
++        val selected by viewModel.preferences.imageScaleTypeUnfolded.collectAsState()
++        ScaleTypeChipRow(
++            label = MR.strings.pref_default_image_scale_type_unfolded,
++            selected = selected,
++            unsetLabel = MR.strings.label_same_as_folded,
++            options = options,
++            onSelect = viewModel.preferences.imageScaleTypeUnfolded::set,
 +        )
++    } else {
++        val selected by viewModel.preferences.imageScaleType.collectAsState()
++        ScaleTypeChipRow(
++            label = MR.strings.pref_default_image_scale_type_folded,
++            selected = selected,
++            unsetLabel = null,
++            options = options,
++            onSelect = viewModel.preferences.imageScaleType::set,
++        )
++    }
++}
++
++/**
++ * Scale type chips, each for a [ReaderPreferences.ScaleType.value], with an [unsetLabel] chip for 0 if given.
++ */
++@Composable
++private fun ScaleTypeChipRow(
++    label: StringResource,
++    selected: Int,
++    unsetLabel: StringResource?,
++    options: List<StringResource>,
++    onSelect: (Int) -> Unit,
++) {
++    SettingsChipRow(label) {
++        if (unsetLabel != null) {
++            FilterChip(
++                selected = selected == 0,
++                onClick = { onSelect(0) },
++                label = { Text(stringResource(unsetLabel)) },
++            )
++        }
 +        options.forEach {
 +            val value = ReaderPreferences.ImageScaleType.indexOf(it) + 1
 +            FilterChip(
 +                selected = selected == value,
-+                onClick = { viewModel.setMangaImageScaleType(value) },
++                onClick = { onSelect(value) },
 +                label = { Text(stringResource(it)) },
 +            )
 +        }
@@ -89,6 +163,54 @@ index 2ebff0b..a614819 100644
  
          if (!LogcatLogger.isInstalled) {
              val minLogPriority = when {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt
+index 929d907..73b0d92 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt
+@@ -208,6 +208,9 @@ class ReaderActivity : BaseActivity() {
+ 
+         super.onCreate(savedInstanceState)
+ 
++        // Folding or unfolding recreates the activity, so this runs for each screen
++        settingsViewModel.setUnfoldedScreen(isUnfoldedScreen())
++
+         setComposeContent {
+             val state by viewModel.state.collectAsState()
+             val general by settingsViewModel.general.collectAsState()
+@@ -1009,6 +1012,26 @@ class ReaderActivity : BaseActivity() {
+         }
+     }
+ 
++    /**
++     * Whether the display is the near-square inner screen of a foldable rather than a tall phone screen.
++     * Measured on the whole display, so split screen doesn't change the answer.
++     */
++    private fun isUnfoldedScreen(): Boolean {
++        val width: Int
++        val height: Int
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            val bounds = windowManager.maximumWindowMetrics.bounds
++            width = bounds.width()
++            height = bounds.height()
++        } else {
++            width = resources.displayMetrics.widthPixels
++            height = resources.displayMetrics.heightPixels
++        }
++        val shortSide = minOf(width, height).toFloat()
++        val longSide = maxOf(width, height)
++        return longSide > 0 && shortSide / longSide >= UNFOLDED_MIN_ASPECT_RATIO
++    }
++
+     /**
+      * Sets the brightness of the screen. Range is [-75, 100].
+      * From -75 to -1 the minimum brightness is used, and the overlay darkens further.
+@@ -1050,3 +1073,6 @@ private fun viewerColorFilter(grayscale: Boolean, invertedColors: Boolean): Colo
+ }
+ 
+ private const val NANOS_PER_SECOND = 1_000_000_000f
++
++// Inner screens of book-style foldables are close to square (about 0.9), phone screens about 0.45
++private const val UNFOLDED_MIN_ASPECT_RATIO = 0.7f
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
 index 8a64c18..aafa1ae 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
@@ -196,10 +318,10 @@ index 8a64c18..aafa1ae 100644
  private val PROGRESS_SAVE_DELAY = 2.seconds
 +private val WIDGET_SNAPSHOT_DELAY = 500.milliseconds
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
-index 94cdf50..4cc3c6e 100644
+index 94cdf50..9a8737d 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
-@@ -17,9 +17,15 @@ import tachiyomi.i18n.MR
+@@ -17,9 +17,26 @@ import tachiyomi.i18n.MR
  @Inject
  @SingleIn(AppScope::class)
  class ReaderPreferences(
@@ -213,10 +335,21 @@ index 94cdf50..4cc3c6e 100644
 +    fun mangaImageScaleType(mangaId: Long): Preference<Int> =
 +        preferenceStore.getInt("pref_image_scale_type_manga_$mangaId", 0)
 +
++    /**
++     * Scale type for one manga on an unfolded screen, or 0 to use [imageScaleTypeUnfolded].
++     */
++    fun mangaImageScaleTypeUnfolded(mangaId: Long): Preference<Int> =
++        preferenceStore.getInt("pref_image_scale_type_unfolded_manga_$mangaId", 0)
++
++    /**
++     * Default scale type on an unfolded screen, or 0 to use the folded choice.
++     */
++    val imageScaleTypeUnfolded: Preference<Int> = preferenceStore.getInt("pref_image_scale_type_unfolded_key", 0)
++
      // region General
  
      val pageTransitions: Preference<Boolean> = preferenceStore.getBoolean("pref_enable_transitions_key", true)
-@@ -96,6 +102,11 @@ class ReaderPreferences(
+@@ -96,6 +113,11 @@ class ReaderPreferences(
  
      val landscapeZoom: Preference<Boolean> = preferenceStore.getBoolean("landscape_zoom", true)
  
@@ -229,47 +362,97 @@ index 94cdf50..4cc3c6e 100644
  
      val webtoonSidePadding: Preference<Int> = preferenceStore.getInt("webtoon_side_padding", WEBTOON_PADDING_MIN)
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
-index 2a9ec95..c8cfc95 100644
+index 2a9ec95..c8d3c6c 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
-@@ -113,13 +113,47 @@ class ReaderSettingsViewModel(
+@@ -112,14 +112,97 @@ class ReaderSettingsViewModel(
+             if (preferences.customBrightness.get()) preferences.customBrightnessValue.get() else 0,
          )
  
-     /**
--     * Settings every paged viewer uses.
-+     * The open manga's own scale type, or 0 when it uses the default.
-      */
--    val paged = settings(
++    private val unfoldedScreen = MutableStateFlow(false)
++
++    /**
++     * Whether the reader is on an unfolded screen, whose scale types are kept apart from the folded ones.
++     */
++    val isUnfoldedScreen: StateFlow<Boolean> = unfoldedScreen
++
++    fun setUnfoldedScreen(unfolded: Boolean) {
++        unfoldedScreen.value = unfolded
++    }
++
++    /**
++     * The scale types chosen for the open manga and the unfolded default, as [ReaderPreferences.ScaleType.value]s,
++     * 0 where none is chosen.
++     */
++    data class ScaleTypeChoices(
++        val manga: Int,
++        val mangaUnfolded: Int,
++        val defaultUnfolded: Int,
++    ) {
++        /**
++         * The scale type that replaces the folded default on this screen, or 0 for none. An unfolded screen
++         * follows the folded choices until it has its own.
++         */
++        fun override(unfolded: Boolean): Int {
++            if (!unfolded) return manga
++            return listOf(mangaUnfolded, defaultUnfolded, manga).firstOrNull { it != 0 } ?: 0
++        }
++    }
++
++    private fun scaleTypeChoices(mangaId: Long?) = ScaleTypeChoices(
++        manga = mangaId?.let { preferences.mangaImageScaleType(it).get() } ?: 0,
++        mangaUnfolded = mangaId?.let { preferences.mangaImageScaleTypeUnfolded(it).get() } ?: 0,
++        defaultUnfolded = preferences.imageScaleTypeUnfolded.get(),
++    )
++
 +    @OptIn(ExperimentalCoroutinesApi::class)
-+    val mangaImageScaleType: StateFlow<Int> = mangaFlow
++    val scaleTypeChoices: StateFlow<ScaleTypeChoices> = mangaFlow
 +        .map { it?.id }
 +        .distinctUntilChanged()
-+        .flatMapLatest { id -> if (id == null) flowOf(0) else preferences.mangaImageScaleType(id).changes() }
++        .flatMapLatest { mangaId ->
++            val sources = listOfNotNull(
++                mangaId?.let { preferences.mangaImageScaleType(it) },
++                mangaId?.let { preferences.mangaImageScaleTypeUnfolded(it) },
++                preferences.imageScaleTypeUnfolded,
++            )
++            sources.map { it.changes() }
++                .merge()
++                .map { scaleTypeChoices(mangaId) }
++        }
 +        .stateIn(
 +            viewModelScope,
 +            SharingStarted.Eagerly,
-+            readerViewModel.manga?.let { preferences.mangaImageScaleType(it.id).get() } ?: 0,
++            scaleTypeChoices(readerViewModel.manga?.id),
 +        )
 +
 +    fun setMangaImageScaleType(value: Int) {
 +        val manga = readerViewModel.manga ?: return
-+        preferences.mangaImageScaleType(manga.id).set(value)
++        val preference = if (unfoldedScreen.value) {
++            preferences.mangaImageScaleTypeUnfolded(manga.id)
++        } else {
++            preferences.mangaImageScaleType(manga.id)
++        }
++        preference.set(value)
 +    }
 +
-+    private fun PagedSettings.withMangaScaleType(value: Int): PagedSettings {
++    private fun PagedSettings.withScaleTypeOverride(value: Int): PagedSettings {
 +        if (value == 0) return this
 +        return copy(page = page.copy(imageScaleType = ReaderPreferences.ScaleType.fromValue(value)))
 +    }
 +
-+    /**
-+     * Settings every paged viewer uses, with the manga's own scale type applied.
-+     */
+     /**
+-     * Settings every paged viewer uses.
++     * Settings every paged viewer uses, with the scale type chosen for this manga and screen applied.
+      */
+-    val paged = settings(
 +    val paged: StateFlow<PagedSettings> by lazy {
-+        combine(globalPaged, mangaImageScaleType) { settings, scale -> settings.withMangaScaleType(scale) }
++        combine(globalPaged, scaleTypeChoices, unfoldedScreen) { settings, choices, unfolded ->
++            settings.withScaleTypeOverride(choices.override(unfolded))
++        }
 +            .stateIn(
 +                viewModelScope,
 +                SharingStarted.Eagerly,
-+                globalPaged.value.withMangaScaleType(mangaImageScaleType.value),
++                globalPaged.value.withScaleTypeOverride(scaleTypeChoices.value.override(unfoldedScreen.value)),
 +            )
 +    }
 +
@@ -282,7 +465,7 @@ index 2a9ec95..c8cfc95 100644
          preferences.navigateToPan,
          preferences.navigationModePager,
          preferences.pagerNavInverted,
-@@ -130,6 +164,7 @@ class ReaderSettingsViewModel(
+@@ -130,6 +213,7 @@ class ReaderSettingsViewModel(
                  zoomStart = ReaderPreferences.ZoomStartType.fromValue(zoomStart.get()),
                  cropBorders = cropBorders.get(),
                  landscapeZoom = landscapeZoom.get(),
@@ -366,18 +549,19 @@ index 926e930..da4d6d2 100644
                  )
                  if (!isAnimated) {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
-index 9a64df4..861f1a8 100644
+index 9a64df4..afe68ec 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
-@@ -46,6 +46,7 @@ import ca.mpreg.webgpuviewer.renderer.Sampler
+@@ -46,6 +46,8 @@ import ca.mpreg.webgpuviewer.renderer.Sampler
  import dev.icerock.moko.resources.StringResource
  import eu.kanade.domain.manga.model.readerOrientation
  import eu.kanade.domain.manga.model.readingMode
++import eu.kanade.presentation.reader.settings.DefaultScaleTypeItem
 +import eu.kanade.presentation.reader.settings.SeriesScaleTypeItem
  import eu.kanade.presentation.reader.settings.TapZonesItems
  import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
  import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
-@@ -106,6 +107,10 @@ internal fun WebGpuViewerSettings(viewModel: ReaderSettingsViewModel) {
+@@ -106,6 +108,10 @@ internal fun WebGpuViewerSettings(viewModel: ReaderSettingsViewModel) {
      }
      val isSingle = isPaged && !isDual
  
@@ -388,19 +572,44 @@ index 9a64df4..861f1a8 100644
      if (isPaged) {
          SettingsChipRow(MR.strings.pref_dual_page_view) {
              ReaderPreferences.DualPageView.entries.forEach {
+@@ -173,18 +179,7 @@ internal fun WebGpuViewerSettings(viewModel: ReaderSettingsViewModel) {
+     )
+ 
+     if (isSingle) {
+-        val imageScaleType by viewModel.preferences.imageScaleType.collectAsState()
+-        SettingsChipRow(MR.strings.pref_image_scale_type) {
+-            ReaderPreferences.ImageScaleTypeWebGpuViewer.forEach {
+-                FilterChip(
+-                    selected = ReaderPreferences.ImageScaleType[imageScaleType - 1] == it,
+-                    onClick = {
+-                        viewModel.preferences.imageScaleType.set(ReaderPreferences.ImageScaleType.indexOf(it) + 1)
+-                    },
+-                    label = { Text(stringResource(it)) },
+-                )
+-            }
+-        }
++        DefaultScaleTypeItem(viewModel, ReaderPreferences.ImageScaleTypeWebGpuViewer)
+ 
+         val zoomStart by viewModel.preferences.zoomStart.collectAsState()
+         SettingsChipRow(MR.strings.pref_zoom_start) {
 diff --git a/i18n/src/commonMain/moko-resources/base/strings.xml b/i18n/src/commonMain/moko-resources/base/strings.xml
-index 68b4af9..22f35db 100644
+index 68b4af9..2a06f1e 100644
 --- a/i18n/src/commonMain/moko-resources/base/strings.xml
 +++ b/i18n/src/commonMain/moko-resources/base/strings.xml
-@@ -500,6 +500,7 @@
+@@ -500,6 +500,12 @@
      <string name="scale_type_smart_fit">Smart fit</string>
      <string name="pref_navigate_pan">Pan wide images</string>
      <string name="pref_landscape_zoom">Automatically zoom into wide images</string>
++    <string name="pref_image_scale_type_folded">Scale type (folded)</string>
++    <string name="pref_image_scale_type_unfolded">Scale type (unfolded)</string>
++    <string name="pref_default_image_scale_type_folded">Default scale type (folded)</string>
++    <string name="pref_default_image_scale_type_unfolded">Default scale type (unfolded)</string>
++    <string name="label_same_as_folded">Same as folded</string>
 +    <string name="pref_double_tap_zoom_fill">Double-tap zooms to fill the screen</string>
      <string name="pref_zoom_start">Zoom start position</string>
      <string name="zoom_start_automatic">Automatic</string>
      <string name="zoom_start_left">Left</string>
-@@ -1044,6 +1045,7 @@
+@@ -1044,6 +1050,7 @@
      <string name="spen_next_page">Next page</string>
  
      <!-- App widget -->
