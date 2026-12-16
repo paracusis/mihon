@@ -13,17 +13,17 @@ index ec82a1d..c00e2a5 100644
    - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
    - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))
 diff --git a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
-index 816c9a9..3e3c359 100644
+index 816c9a9..5824d2e 100644
 --- a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 +++ b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
-@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
- import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
- import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
- import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerSettings
+@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
 +import dev.icerock.moko.resources.StringResource
- import tachiyomi.i18n.MR
- import tachiyomi.presentation.core.components.CheckboxItem
- import tachiyomi.presentation.core.components.HeadingItem
+ import eu.kanade.domain.manga.model.readerOrientation
+ import eu.kanade.domain.manga.model.readingMode
+ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 @@ -57,6 +58,10 @@ internal fun ColumnScope.ReadingModePage(viewModel: ReaderSettingsViewModel) {
      }
  
@@ -90,10 +90,10 @@ index 2ebff0b..a614819 100644
          if (!LogcatLogger.isInstalled) {
              val minLogPriority = when {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
-index 8a64c18..4594f75 100644
+index 8a64c18..aafa1ae 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
-@@ -73,11 +73,13 @@ import kotlinx.coroutines.launch
+@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
  import kotlinx.coroutines.sync.Mutex
  import kotlinx.coroutines.sync.withLock
  import kotlinx.coroutines.withContext
@@ -101,13 +101,11 @@ index 8a64c18..4594f75 100644
  import logcat.LogPriority
  import mihon.core.metro.AppCoroutineScope
  import mihon.data.cache.ChapterCache
- import tachiyomi.core.common.preference.toggle
- import tachiyomi.core.common.util.system.logcat
+@@ -91,9 +92,12 @@ import tachiyomi.domain.library.service.LibraryPreferences
+ import tachiyomi.domain.manga.interactor.GetManga
+ import tachiyomi.domain.manga.model.Manga
+ import tachiyomi.domain.source.service.SourceManager
 +import tachiyomi.presentation.widget.LastPageSnapshot
- import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
- import tachiyomi.domain.chapter.interactor.UpdateChapter
- import tachiyomi.domain.chapter.model.Chapter
-@@ -94,6 +96,8 @@ import tachiyomi.domain.source.service.SourceManager
  import tachiyomi.source.local.image.LocalCoverManager
  import tachiyomi.source.local.isLocal
  import kotlin.time.Clock
@@ -368,17 +366,17 @@ index 926e930..da4d6d2 100644
                  )
                  if (!isAnimated) {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
-index 9a64df4..9d5a25d 100644
+index 9a64df4..861f1a8 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
-@@ -67,6 +67,7 @@ import tachiyomi.core.common.preference.Preference
- import tachiyomi.core.common.util.system.logcat
- import tachiyomi.i18n.MR
- import tachiyomi.presentation.core.components.BaseSliderItem
+@@ -46,6 +46,7 @@ import ca.mpreg.webgpuviewer.renderer.Sampler
+ import dev.icerock.moko.resources.StringResource
+ import eu.kanade.domain.manga.model.readerOrientation
+ import eu.kanade.domain.manga.model.readingMode
 +import eu.kanade.presentation.reader.settings.SeriesScaleTypeItem
- import tachiyomi.presentation.core.components.CheckboxItem
- import tachiyomi.presentation.core.components.HeadingItem
- import tachiyomi.presentation.core.components.SettingsChipRow
+ import eu.kanade.presentation.reader.settings.TapZonesItems
+ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
+ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 @@ -106,6 +107,10 @@ internal fun WebGpuViewerSettings(viewModel: ReaderSettingsViewModel) {
      }
      val isSingle = isPaged && !isDual
@@ -452,10 +450,10 @@ index 0000000..ce357d8
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 new file mode 100644
-index 0000000..eb64c68
+index 0000000..b96a93d
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,110 @@
 +package tachiyomi.presentation.widget
 +
 +import android.content.Context
@@ -501,7 +499,9 @@ index 0000000..eb64c68
 +            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 +            stream().use { BitmapFactory.decodeStream(it, null, bounds) }
 +            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-+                logcat(LogPriority.WARN) { "WidgetSnapshot ch=$chapterId page=$pageIndex: can't read image size (mime=${bounds.outMimeType})" }
++                logcat(LogPriority.WARN) {
++                    "WidgetSnapshot ch=$chapterId page=$pageIndex: can't read image size (mime=${bounds.outMimeType})"
++                }
 +                return@withLock
 +            }
 +
@@ -513,13 +513,20 @@ index 0000000..eb64c68
 +            }
 +            val decoded = stream().use { BitmapFactory.decodeStream(it, null, options) }
 +            if (decoded == null) {
-+                logcat(LogPriority.WARN) { "WidgetSnapshot ch=$chapterId page=$pageIndex: decode failed (mime=${bounds.outMimeType})" }
++                logcat(LogPriority.WARN) {
++                    "WidgetSnapshot ch=$chapterId page=$pageIndex: decode failed (mime=${bounds.outMimeType})"
++                }
 +                return@withLock
 +            }
 +
 +            val scale = TARGET_WIDTH.toFloat() / decoded.width
 +            val scaled = if (decoded.width > TARGET_WIDTH) {
-+                Bitmap.createScaledBitmap(decoded, TARGET_WIDTH, (decoded.height * scale).toInt().coerceAtLeast(1), true)
++                Bitmap.createScaledBitmap(
++                    decoded,
++                    TARGET_WIDTH,
++                    (decoded.height * scale).toInt().coerceAtLeast(1),
++                    true,
++                )
 +            } else {
 +                decoded
 +            }
@@ -536,7 +543,9 @@ index 0000000..eb64c68
 +            tmp.renameTo(File(dir, "${chapterId}_$pageIndex.jpg"))
 +
 +            _version.update { it + 1 }
-+            logcat(LogPriority.INFO) { "WidgetSnapshot ch=$chapterId page=$pageIndex: saved ${cropped.width}x${cropped.height}" }
++            logcat(LogPriority.INFO) {
++                "WidgetSnapshot ch=$chapterId page=$pageIndex: saved ${cropped.width}x${cropped.height}"
++            }
 +            LastReadGlanceWidget().updateAll(context)
 +        } catch (e: Exception) {
 +            logcat(LogPriority.ERROR, e) { "WidgetSnapshot ch=$chapterId page=$pageIndex: failed" }
@@ -584,10 +593,10 @@ index 0000000..68c3b63
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt
 new file mode 100644
-index 0000000..f4e5e70
+index 0000000..d657d7f
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,253 @@
 +package tachiyomi.presentation.widget
 +
 +import android.annotation.SuppressLint
@@ -644,9 +653,9 @@ index 0000000..f4e5e70
 +import kotlinx.coroutines.flow.flowOn
 +import kotlinx.coroutines.flow.map
 +import logcat.LogPriority
-+import tachiyomi.core.common.util.system.logcat
 +import mihon.core.metro.metroGraph
 +import mihon.presentation.widget.di.PresentationLastReadWidgetGraph
++import tachiyomi.core.common.util.system.logcat
 +import tachiyomi.domain.chapter.interactor.GetChapter
 +import tachiyomi.domain.history.interactor.GetHistory
 +import tachiyomi.domain.manga.model.MangaCover
@@ -766,7 +775,15 @@ index 0000000..f4e5e70
 +                        // https://issuetracker.google.com/issues/238793260
 +                        addCategory(current.chapterId.toString())
 +                    }
-+                    val ch = current.chapterNumber.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
++                    val ch = current.chapterNumber.let {
++                        if (it % 1.0 ==
++                            0.0
++                        ) {
++                            it.toLong().toString()
++                        } else {
++                            it.toString()
++                        }
++                    }
 +                    val pageImage = current.pageImage
 +                    if (pageImage != null) {
 +                        Box(
@@ -782,7 +799,11 @@ index 0000000..f4e5e70
 +                            Text(
 +                                text = "${current.title} · Page ${current.page}",
 +                                maxLines = 1,
-+                                style = TextStyle(color = ColorProvider(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold),
++                                style = TextStyle(
++                                    color = ColorProvider(Color.White),
++                                    fontSize = 12.sp,
++                                    fontWeight = FontWeight.Bold,
++                                ),
 +                                modifier = GlanceModifier
 +                                    .background(Color(0xAA000000))
 +                                    .cornerRadius(8.dp)
@@ -796,11 +817,18 @@ index 0000000..f4e5e70
 +                        ) {
 +                            UpdatesMangaCover(cover = current.cover)
 +                            Spacer(GlanceModifier.width(12.dp))
-+                            Column(modifier = GlanceModifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
++                            Column(
++                                modifier = GlanceModifier.fillMaxHeight(),
++                                verticalAlignment = Alignment.CenterVertically,
++                            ) {
 +                                Text(
 +                                    text = current.title,
 +                                    maxLines = 2,
-+                                    style = TextStyle(color = foreground, fontSize = 14.sp, fontWeight = FontWeight.Bold),
++                                    style = TextStyle(
++                                        color = foreground,
++                                        fontSize = 14.sp,
++                                        fontWeight = FontWeight.Bold,
++                                    ),
 +                                )
 +                                Text(
 +                                    text = "Chapter $ch",
@@ -808,7 +836,11 @@ index 0000000..f4e5e70
 +                                )
 +                                Text(
 +                                    text = "Page ${current.page}",
-+                                    style = TextStyle(color = foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold),
++                                    style = TextStyle(
++                                        color = foreground,
++                                        fontSize = 18.sp,
++                                        fontWeight = FontWeight.Bold,
++                                    ),
 +                                )
 +                            }
 +                        }
