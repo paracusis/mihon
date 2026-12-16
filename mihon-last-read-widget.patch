@@ -11,7 +11,7 @@ index 2ebff0b..a614819 100644
          if (!LogcatLogger.isInstalled) {
              val minLogPriority = when {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
-index 8a64c18..fa87837 100644
+index 8a64c18..4594f75 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt
 @@ -73,11 +73,13 @@ import kotlinx.coroutines.launch
@@ -58,7 +58,7 @@ index 8a64c18..fa87837 100644
          val read = readerChapter.chapter.read || readerChapter.pages?.lastIndex == pageIndex
          // A page change in another chapter would replace that chapter's pending save
          if (pendingProgressChapter != readerChapter) saveChapterProgress()
-@@ -677,6 +688,37 @@ class ReaderViewModel(
+@@ -677,6 +688,46 @@ class ReaderViewModel(
          }
      }
  
@@ -80,14 +80,23 @@ index 8a64c18..fa87837 100644
 +
 +    private fun launchWidgetSnapshot(wait: Duration) {
 +        val (readerChapter, page) = pendingWidgetSnapshot ?: return
++        val tag = "WidgetSnapshot ch=${readerChapter.chapter.id} page=${page.index}"
++        logcat(LogPriority.INFO) { "$tag: scheduled, wait=$wait, status=${page.status}" }
 +        widgetSnapshotJob?.cancel()
 +        widgetSnapshotJob = appScope.launch(Dispatchers.IO) {
 +            delay(wait)
 +            val status = withTimeoutOrNull(30.seconds) {
 +                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
 +            }
-+            if (status != Page.State.Ready) return@launch
-+            val stream = page.stream ?: return@launch
++            if (status != Page.State.Ready) {
++                logcat(LogPriority.WARN) { "$tag: skipped, page status=$status" }
++                return@launch
++            }
++            val stream = page.stream
++            if (stream == null) {
++                logcat(LogPriority.WARN) { "$tag: skipped, no page stream" }
++                return@launch
++            }
 +            if (pendingWidgetSnapshot?.second === page) pendingWidgetSnapshot = null
 +            LastPageSnapshot.save(context, readerChapter.chapter.id, page.index, stream)
 +        }
@@ -96,7 +105,7 @@ index 8a64c18..fa87837 100644
      /**
       * Writes the progress of the chapter whose page change hasn't been saved yet.
       */
-@@ -737,6 +779,7 @@ class ReaderViewModel(
+@@ -737,6 +788,7 @@ class ReaderViewModel(
       * Saves the chapter last read history on the app scope, so it's written even when the reader is closing.
       */
      fun saveHistory() {
@@ -104,7 +113,7 @@ index 8a64c18..fa87837 100644
          // Immediate so the read time is taken when the reader pauses
          appScope.launch(Dispatchers.Main.immediate) { updateHistory() }
      }
-@@ -1131,3 +1174,4 @@ class ReaderViewModel(
+@@ -1131,3 +1183,4 @@ class ReaderViewModel(
  }
  
  private val PROGRESS_SAVE_DELAY = 2.seconds
@@ -163,10 +172,10 @@ index 0000000..ce357d8
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 new file mode 100644
-index 0000000..045917f
+index 0000000..eb64c68
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,99 @@
 +package tachiyomi.presentation.widget
 +
 +import android.content.Context
@@ -190,10 +199,10 @@ index 0000000..045917f
 + */
 +object LastPageSnapshot {
 +
-+    private const val TARGET_WIDTH = 540
++    private const val TARGET_WIDTH = 400
 +
 +    // Long webtoon strips are cut to the top of the image
-+    private const val MAX_HEIGHT = 900
++    private const val MAX_HEIGHT = 660
 +
 +    private val lock = Mutex()
 +
@@ -211,7 +220,10 @@ index 0000000..045917f
 +        try {
 +            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 +            stream().use { BitmapFactory.decodeStream(it, null, bounds) }
-+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withLock
++            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
++                logcat(LogPriority.WARN) { "WidgetSnapshot ch=$chapterId page=$pageIndex: can't read image size (mime=${bounds.outMimeType})" }
++                return@withLock
++            }
 +
 +            var sample = 1
 +            while (bounds.outWidth / (sample * 2) >= TARGET_WIDTH) sample *= 2
@@ -219,7 +231,11 @@ index 0000000..045917f
 +                inSampleSize = sample
 +                inPreferredConfig = Bitmap.Config.RGB_565
 +            }
-+            val decoded = stream().use { BitmapFactory.decodeStream(it, null, options) } ?: return@withLock
++            val decoded = stream().use { BitmapFactory.decodeStream(it, null, options) }
++            if (decoded == null) {
++                logcat(LogPriority.WARN) { "WidgetSnapshot ch=$chapterId page=$pageIndex: decode failed (mime=${bounds.outMimeType})" }
++                return@withLock
++            }
 +
 +            val scale = TARGET_WIDTH.toFloat() / decoded.width
 +            val scaled = if (decoded.width > TARGET_WIDTH) {
@@ -240,9 +256,10 @@ index 0000000..045917f
 +            tmp.renameTo(File(dir, "${chapterId}_$pageIndex.jpg"))
 +
 +            _version.update { it + 1 }
++            logcat(LogPriority.INFO) { "WidgetSnapshot ch=$chapterId page=$pageIndex: saved ${cropped.width}x${cropped.height}" }
 +            LastReadGlanceWidget().updateAll(context)
 +        } catch (e: Exception) {
-+            logcat(LogPriority.ERROR, e) { "Failed to save widget page snapshot" }
++            logcat(LogPriority.ERROR, e) { "WidgetSnapshot ch=$chapterId page=$pageIndex: failed" }
 +        }
 +    }
 +
@@ -287,10 +304,10 @@ index 0000000..68c3b63
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt
 new file mode 100644
-index 0000000..b0fc75f
+index 0000000..f4e5e70
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastReadGlanceWidget.kt
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,230 @@
 +package tachiyomi.presentation.widget
 +
 +import android.annotation.SuppressLint
@@ -346,6 +363,8 @@ index 0000000..b0fc75f
 +import kotlinx.coroutines.flow.combine
 +import kotlinx.coroutines.flow.flowOn
 +import kotlinx.coroutines.flow.map
++import logcat.LogPriority
++import tachiyomi.core.common.util.system.logcat
 +import mihon.core.metro.metroGraph
 +import mihon.presentation.widget.di.PresentationLastReadWidgetGraph
 +import tachiyomi.domain.chapter.interactor.GetChapter
@@ -380,7 +399,8 @@ index 0000000..b0fc75f
 +
 +    @Inject private lateinit var securityPreferences: SecurityPreferences
 +
-+    override val sizeMode = SizeMode.Exact
++    // One layout for all sizes, so the page image is only sent once per update
++    override val sizeMode = SizeMode.Single
 +
 +    @OptIn(ExperimentalCoilApi::class)
 +    internal fun flow(context: Context): Flow<LastReadData?> {
@@ -390,6 +410,9 @@ index 0000000..b0fc75f
 +                val chapter = getChapter.await(last.chapterId)
 +                val pageIndex = chapter?.lastPageRead ?: 0
 +                val pageImage = LastPageSnapshot.load(context, last.chapterId, pageIndex)
++                logcat(LogPriority.INFO) {
++                    "WidgetSnapshot widget: ch=${last.chapterId} lastPageRead=$pageIndex image=${pageImage != null}"
++                }
 +                val request = ImageRequest.Builder(context)
 +                    .data(
 +                        MangaCover(
