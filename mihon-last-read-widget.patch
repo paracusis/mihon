@@ -1,5 +1,19 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ec82a1d..c00e2a5 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Added
++- Add a "Continue reading" home screen widget that shows the page you stopped on and opens the reader there
++- Add a per-series scale type setting in the reader
++- Add a setting to make double-tap zoom just enough to fill the screen, on by default
+ - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
+   - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
+   - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))
 diff --git a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
-index 816c9a9..f1b26ad 100644
+index 816c9a9..3e3c359 100644
 --- a/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 +++ b/app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt
 @@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -21,7 +35,19 @@ index 816c9a9..f1b26ad 100644
      if (resolvedReadingMode.type is ReadingMode.ViewerType.Webtoon) {
          WebtoonViewerSettings(viewModel)
      } else {
-@@ -238,3 +243,29 @@ internal fun TapZonesItems(
+@@ -109,6 +114,11 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel)
+         pref = viewModel.preferences.landscapeZoom,
+     )
+ 
++    CheckboxItem(
++        label = stringResource(MR.strings.pref_double_tap_zoom_fill),
++        pref = viewModel.preferences.doubleTapZoomFill,
++    )
++
+     CheckboxItem(
+         label = stringResource(MR.strings.pref_navigate_pan),
+         pref = viewModel.preferences.navigateToPan,
+@@ -238,3 +248,29 @@ internal fun TapZonesItems(
          }
      }
  }
@@ -172,7 +198,7 @@ index 8a64c18..4594f75 100644
  private val PROGRESS_SAVE_DELAY = 2.seconds
 +private val WIDGET_SNAPSHOT_DELAY = 500.milliseconds
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
-index 94cdf50..d47826d 100644
+index 94cdf50..4cc3c6e 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt
 @@ -17,9 +17,15 @@ import tachiyomi.i18n.MR
@@ -192,11 +218,23 @@ index 94cdf50..d47826d 100644
      // region General
  
      val pageTransitions: Preference<Boolean> = preferenceStore.getBoolean("pref_enable_transitions_key", true)
+@@ -96,6 +102,11 @@ class ReaderPreferences(
+ 
+     val landscapeZoom: Preference<Boolean> = preferenceStore.getBoolean("landscape_zoom", true)
+ 
++    /**
++     * Whether double-tap zooms just enough to fill the screen, instead of to twice the size.
++     */
++    val doubleTapZoomFill: Preference<Boolean> = preferenceStore.getBoolean("double_tap_zoom_fill", true)
++
+     val cropBordersWebtoon: Preference<Boolean> = preferenceStore.getBoolean("crop_borders_webtoon", false)
+ 
+     val webtoonSidePadding: Preference<Int> = preferenceStore.getInt("webtoon_side_padding", WEBTOON_PADDING_MIN)
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
-index 2a9ec95..968c4bd 100644
+index 2a9ec95..c8cfc95 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderSettingsViewModel.kt
-@@ -113,9 +113,42 @@ class ReaderSettingsViewModel(
+@@ -113,13 +113,47 @@ class ReaderSettingsViewModel(
          )
  
      /**
@@ -241,6 +279,94 @@ index 2a9ec95..968c4bd 100644
          preferences.imageScaleType,
          preferences.zoomStart,
          preferences.cropBorders,
+         preferences.landscapeZoom,
++        preferences.doubleTapZoomFill,
+         preferences.navigateToPan,
+         preferences.navigationModePager,
+         preferences.pagerNavInverted,
+@@ -130,6 +164,7 @@ class ReaderSettingsViewModel(
+                 zoomStart = ReaderPreferences.ZoomStartType.fromValue(zoomStart.get()),
+                 cropBorders = cropBorders.get(),
+                 landscapeZoom = landscapeZoom.get(),
++                doubleTapZoomFill = doubleTapZoomFill.get(),
+             ),
+             navigateToPan = navigateToPan.get(),
+             navigation = NavigationSettings(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/PagedSettings.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/PagedSettings.kt
+index 9cc371a..18a3882 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/PagedSettings.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/PagedSettings.kt
+@@ -19,5 +19,6 @@ data class PagedSettings(
+         val zoomStart: ReaderPreferences.ZoomStartType,
+         val cropBorders: Boolean,
+         val landscapeZoom: Boolean,
++        val doubleTapZoomFill: Boolean,
+     )
+ }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt
+index 4e9da5b..78ae263 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt
+@@ -316,7 +316,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
+     private fun SubsamplingScaleImageView.setupZoom(config: Config?) {
+         // 5x zoom
+         maxScale = scale * MAX_ZOOM_SCALE
+-        setDoubleTapZoomScale(scale * 2)
++        setDoubleTapZoomScale(doubleTapZoomScale(config))
+ 
+         when (config?.zoomStartPosition) {
+             ZoomStartPosition.LEFT -> setScaleAndCenter(scale, PointF(0F, 0F))
+@@ -326,6 +326,22 @@ open class ReaderPageImageView @JvmOverloads constructor(
+         }
+     }
+ 
++    /**
++     * Twice the fitted size, or with [Config.doubleTapZoomFill] just enough to fill the view so the blank borders go:
++     * fit width for a page with side borders, fit height for one with top and bottom borders. A page that already
++     * (nearly) fills the view gets a smaller fixed zoom instead, so a double-tap always does something.
++     */
++    private fun SubsamplingScaleImageView.doubleTapZoomScale(config: Config?): Float {
++        if (config?.doubleTapZoomFill != true || sWidth <= 0 || sHeight <= 0) return scale * 2
++
++        val viewWidth = (width - paddingLeft - paddingRight).toFloat()
++        val viewHeight = (height - paddingTop - paddingBottom).toFloat()
++        if (viewWidth <= 0F || viewHeight <= 0F) return scale * 2
++
++        val fillScale = maxOf(viewWidth / sWidth, viewHeight / sHeight)
++        return if (fillScale < scale * FILL_ZOOM_MIN_STEP) scale * FILL_ZOOM_FALLBACK else fillScale
++    }
++
+     @IgnorableReturnValue
+     private fun setNonAnimatedImage(
+         data: Any,
+@@ -495,6 +511,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
+         val cropBorders: Boolean = false,
+         val zoomStartPosition: ZoomStartPosition = ZoomStartPosition.CENTER,
+         val landscapeZoom: Boolean = false,
++        val doubleTapZoomFill: Boolean = false,
+     )
+ 
+     enum class ZoomStartPosition {
+@@ -505,3 +522,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
+ }
+ 
+ private const val MAX_ZOOM_SCALE = 5F
++
++// A fill zoom smaller than this step over the fitted size is too small to notice
++private const val FILL_ZOOM_MIN_STEP = 1.1F
++private const val FILL_ZOOM_FALLBACK = 1.5F
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt
+index 926e930..da4d6d2 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt
+@@ -167,6 +167,7 @@ class PagerPageHolder(
+                         cropBorders = viewer.paged.page.cropBorders,
+                         zoomStartPosition = viewer.imageZoomType,
+                         landscapeZoom = viewer.paged.page.landscapeZoom,
++                        doubleTapZoomFill = viewer.paged.page.doubleTapZoomFill,
+                     ),
+                 )
+                 if (!isAnimated) {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
 index 9a64df4..9d5a25d 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webgpu/WebGpuViewerSettings.kt
@@ -265,10 +391,18 @@ index 9a64df4..9d5a25d 100644
          SettingsChipRow(MR.strings.pref_dual_page_view) {
              ReaderPreferences.DualPageView.entries.forEach {
 diff --git a/i18n/src/commonMain/moko-resources/base/strings.xml b/i18n/src/commonMain/moko-resources/base/strings.xml
-index 68b4af9..46ade3c 100644
+index 68b4af9..22f35db 100644
 --- a/i18n/src/commonMain/moko-resources/base/strings.xml
 +++ b/i18n/src/commonMain/moko-resources/base/strings.xml
-@@ -1044,6 +1044,7 @@
+@@ -500,6 +500,7 @@
+     <string name="scale_type_smart_fit">Smart fit</string>
+     <string name="pref_navigate_pan">Pan wide images</string>
+     <string name="pref_landscape_zoom">Automatically zoom into wide images</string>
++    <string name="pref_double_tap_zoom_fill">Double-tap zooms to fill the screen</string>
+     <string name="pref_zoom_start">Zoom start position</string>
+     <string name="zoom_start_automatic">Automatic</string>
+     <string name="zoom_start_left">Left</string>
+@@ -1044,6 +1045,7 @@
      <string name="spen_next_page">Next page</string>
  
      <!-- App widget -->
