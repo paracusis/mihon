@@ -1,0 +1,35 @@
+name: Build widget APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply widget patch
+        run: git apply mihon-last-read-widget.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version-file: .github/.java-version
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Keep the same debug signing key between builds so updates install over each other
+      - name: Restore signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Build
+        run: ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihon-widget-apk
+          path: app/build/outputs/apk/debug/*.apk
