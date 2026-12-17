@@ -659,7 +659,7 @@ index 0000000..ce357d8
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 new file mode 100644
-index 0000000..b96a93d
+index 0000000..1c61baf
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 @@ -0,0 +1,110 @@
@@ -686,10 +686,10 @@ index 0000000..b96a93d
 + */
 +object LastPageSnapshot {
 +
-+    private const val TARGET_WIDTH = 400
++    private const val TARGET_WIDTH = 540
 +
 +    // Long webtoon strips are cut to the top of the image
-+    private const val MAX_HEIGHT = 660
++    private const val MAX_HEIGHT = 900
 +
 +    private val lock = Mutex()
 +
