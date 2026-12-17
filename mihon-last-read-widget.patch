@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index ec82a1d..cec7537 100644
+index ec82a1d..c4a5233 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -12,6 +12,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
@@ -10,7 +10,7 @@ index ec82a1d..cec7537 100644
 +- Add a per-series scale type setting in the reader
 +- Remember the scale type separately for the folded and unfolded screens of foldable phones
 +- Add a setting to make double-tap zoom just enough to fill the screen, on by default
-+- Allow pinching out to see the whole page when a page starts zoomed in, such as with fit width
++- Allow pinching out to see the whole page when a page starts zoomed in, such as with fit width; double-tap returns to the normal size
  - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
    - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
    - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))
@@ -486,10 +486,17 @@ index 9cc371a..18a3882 100644
      )
  }
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt
-index 4e9da5b..5502c63 100644
+index 4e9da5b..ee54384 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt
-@@ -36,6 +36,7 @@ import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+@@ -1,5 +1,6 @@
+ package eu.kanade.tachiyomi.ui.reader.viewer
+ 
++import android.annotation.SuppressLint
+ import android.content.Context
+ import android.graphics.ColorFilter
+ import android.graphics.Paint
+@@ -36,6 +37,7 @@ import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
  import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView.EASE_IN_OUT_QUAD
  import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView.EASE_OUT_QUAD
  import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView.SCALE_TYPE_CENTER_INSIDE
@@ -497,17 +504,51 @@ index 4e9da5b..5502c63 100644
  import com.github.chrisbanes.photoview.PhotoView
  import eu.kanade.tachiyomi.data.coil.ImageDecoder
  import eu.kanade.tachiyomi.data.coil.cropBorders
-@@ -316,7 +317,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
+@@ -91,6 +93,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
+ 
+     private var config: Config? = null
+ 
++    private var zoomLevels: ZoomLevels? = null
++
+     var onImageLoaded: (() -> Unit)? = null
+     var onImageLoadError: ((Throwable?) -> Unit)? = null
+     var onScaleChanged: ((newScale: Float) -> Unit)? = null
+@@ -288,6 +292,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
+         }
+     }
+ 
++    @SuppressLint("ClickableViewAccessibility")
+     private fun prepareNonAnimatedImageView() {
+         if (pageView is SubsamplingScaleImageView) return
+         removeView(pageView)
+@@ -308,6 +313,11 @@ open class ReaderPageImageView @JvmOverloads constructor(
+                 },
+             )
+             setOnClickListener { this@ReaderPageImageView.onViewClicked() }
++            // Only watches for the start of each touch, the library still handles it and performs clicks
++            setOnTouchListener { _, event ->
++                if (event.actionMasked == MotionEvent.ACTION_DOWN) prepareDoubleTap()
++                false
++            }
+         }
+         addView(pageView, MATCH_PARENT, MATCH_PARENT)
+         applyPageColorFilter()
+@@ -316,7 +326,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
      private fun SubsamplingScaleImageView.setupZoom(config: Config?) {
          // 5x zoom
          maxScale = scale * MAX_ZOOM_SCALE
 -        setDoubleTapZoomScale(scale * 2)
-+        setDoubleTapZoomScale(doubleTapZoomScale(config))
-+        allowZoomOutToWholePage()
++        val zoomInScale = doubleTapZoomScale(config)
++        setDoubleTapZoomScale(zoomInScale)
++        zoomLevels = ZoomLevels(
++            fitScale = scale,
++            zoomInScale = zoomInScale,
++            wholePageScale = allowZoomOutToWholePage(),
++        )
  
          when (config?.zoomStartPosition) {
              ZoomStartPosition.LEFT -> setScaleAndCenter(scale, PointF(0F, 0F))
-@@ -326,6 +328,40 @@ open class ReaderPageImageView @JvmOverloads constructor(
+@@ -326,11 +342,72 @@ open class ReaderPageImageView @JvmOverloads constructor(
          }
      }
  
@@ -529,26 +570,58 @@ index 4e9da5b..5502c63 100644
 +
 +    /**
 +     * Lets a page that starts zoomed past the whole page, such as fit width on a tall page, be pinched out until
-+     * it fits the view. The scale type set with each new image restores the usual minimum.
++     * it fits the view, and returns that scale, or null when the page already starts whole. The scale type set
++     * with each new image restores the usual minimum.
 +     */
-+    private fun SubsamplingScaleImageView.allowZoomOutToWholePage() {
-+        if (sWidth <= 0 || sHeight <= 0) return
++    private fun SubsamplingScaleImageView.allowZoomOutToWholePage(): Float? {
++        if (sWidth <= 0 || sHeight <= 0) return null
 +
 +        val viewWidth = (width - paddingLeft - paddingRight).toFloat()
 +        val viewHeight = (height - paddingTop - paddingBottom).toFloat()
-+        if (viewWidth <= 0F || viewHeight <= 0F) return
++        if (viewWidth <= 0F || viewHeight <= 0F) return null
 +
 +        val wholePageScale = minOf(viewWidth / sWidth, viewHeight / sHeight)
-+        if (wholePageScale >= scale) return
++        if (wholePageScale >= scale) return null
 +
 +        minScale = wholePageScale
 +        setMinimumScaleType(SCALE_TYPE_CUSTOM)
++        return wholePageScale
 +    }
++
++    /**
++     * Sets up a double-tap before the library handles it: from the fitted scale it zooms in, from any other zoom it
++     * goes back to the fitted scale. The library zooms out only to its minimum scale, so while zoomed in past the
++     * fit, the minimum is the fit for this touch. Pinching out further works again from the fit.
++     */
++    private fun SubsamplingScaleImageView.prepareDoubleTap() {
++        val levels = zoomLevels ?: return
++        val nearFit = scale in levels.fitScale * NEAR_FIT_MIN..levels.fitScale * NEAR_FIT_MAX
++        val zoomedIn = !nearFit && scale > levels.fitScale
++
++        setDoubleTapZoomScale(if (nearFit) levels.zoomInScale else levels.fitScale)
++        val wholePageScale = levels.wholePageScale ?: return
++        minScale = if (zoomedIn) levels.fitScale else wholePageScale
++    }
++
++    /**
++     * The scales a page's double-tap moves between, worked out when the image is ready.
++     */
++    private data class ZoomLevels(
++        val fitScale: Float,
++        val zoomInScale: Float,
++        val wholePageScale: Float?,
++    )
 +
      @IgnorableReturnValue
      private fun setNonAnimatedImage(
          data: Any,
-@@ -495,6 +531,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
+         config: Config,
+     ) = (pageView as? SubsamplingScaleImageView)?.apply {
++        zoomLevels = null
+         setDoubleTapZoomDuration(config.zoomDuration.getSystemScaledDuration())
+         setMinimumScaleType(config.minimumScaleType)
+         setMinimumDpi(1) // Just so that very small image will be fit for initial load
+@@ -495,6 +572,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
          val cropBorders: Boolean = false,
          val zoomStartPosition: ZoomStartPosition = ZoomStartPosition.CENTER,
          val landscapeZoom: Boolean = false,
@@ -556,14 +629,19 @@ index 4e9da5b..5502c63 100644
      )
  
      enum class ZoomStartPosition {
-@@ -505,3 +542,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
+@@ -505,3 +583,12 @@ open class ReaderPageImageView @JvmOverloads constructor(
  }
  
  private const val MAX_ZOOM_SCALE = 5F
 +
-+// A fill zoom smaller than this step over the fitted size is too small to notice
-+private const val FILL_ZOOM_MIN_STEP = 1.1F
++// A fill zoom smaller than this step over the fitted size is too small to notice. It also keeps a double-tap near
++// the fit zooming in, since the library zooms out from anywhere above 90% of the double-tap scale.
++private const val FILL_ZOOM_MIN_STEP = 1.25F
 +private const val FILL_ZOOM_FALLBACK = 1.5F
++
++// Within this range of the fitted scale a page counts as at the fit, so a double-tap zooms in
++private const val NEAR_FIT_MIN = 0.9F
++private const val NEAR_FIT_MAX = 1.1F
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt
 index 926e930..da4d6d2 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt
