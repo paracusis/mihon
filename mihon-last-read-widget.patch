@@ -687,7 +687,7 @@ index 0000000..ce357d8
 +}
 diff --git a/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 new file mode 100644
-index 0000000..1c61baf
+index 0000000..b7793df
 --- /dev/null
 +++ b/presentation-widget/src/main/java/tachiyomi/presentation/widget/LastPageSnapshot.kt
 @@ -0,0 +1,110 @@
@@ -714,10 +714,10 @@ index 0000000..1c61baf
 + */
 +object LastPageSnapshot {
 +
-+    private const val TARGET_WIDTH = 540
++    private const val TARGET_WIDTH = 720
 +
 +    // Long webtoon strips are cut to the top of the image
-+    private const val MAX_HEIGHT = 900
++    private const val MAX_HEIGHT = 1200
 +
 +    private val lock = Mutex()
 +
@@ -775,7 +775,7 @@ index 0000000..1c61baf
 +
 +            val dir = dir(context)
 +            val tmp = File(dir, "tmp.jpg")
-+            tmp.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 85, it) }
++            tmp.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 92, it) }
 +            dir.listFiles()?.filter { it.name != tmp.name }?.forEach { it.delete() }
 +            tmp.renameTo(File(dir, "${chapterId}_$pageIndex.jpg"))
 +
